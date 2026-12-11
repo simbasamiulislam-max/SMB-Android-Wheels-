@@ -1,7 +1,7 @@
 diff --git a/setup.py b/setup.py
 --- a/setup.py
 +++ b/setup.py
-@@ -101,7 +101,25 @@ class build_ext_unix(_build_ext):
+@@ -101,7 +101,23 @@ class build_ext_unix(_build_ext):
        abseil_libs = find_abseil_lib('./build')
  
      if len(libs) == 0:
