@@ -4,6 +4,10 @@ metadata:
   download_version: "0.2.3"
 
 build:
+  exclude_arches:
+    - "arm"
+    - "x86_64"
+    - "i686"
   system_dependencies:
     - "cmake"
     - "ninja"
