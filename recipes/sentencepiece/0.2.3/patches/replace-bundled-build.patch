@@ -34,7 +34,7 @@ diff --git a/setup.py b/setup.py
 -          + ['-lgomp', '-Wl,--end-group']
 +          + (['-lgomp'] if not sysconfig.get_platform().startswith('android') else []) + ['-Wl,--end-group']
        )
-@@ -148,5 +166,5 @@ class build_ext_unix(_build_ext):
+@@ -148,4 +166,4 @@ class build_ext_unix(_build_ext):
 -    if sys.platform == 'linux':
 +    if sys.platform == 'linux' and not sysconfig.get_platform().startswith('android'):
        libs.append('-Wl,-Bsymbolic')
