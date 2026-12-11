@@ -1,0 +1,11 @@
+metadata:
+  name: "sentencepiece"
+  version: "0.2.3"
+  download_version: "0.2.3"
+
+build:
+  system_dependencies:
+    - "cmake"
+    - "ninja"
+    - "clang"
+    - "make"
