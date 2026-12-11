@@ -1,9 +1,9 @@
 diff --git a/setup.py b/setup.py
 --- a/setup.py
 +++ b/setup.py
-@@ -101,6 +101,23 @@ class build_ext_unix(_build_ext):
+@@ -101,6 +101,24 @@ class build_ext_unix(_build_ext):
        abseil_libs = find_abseil_lib('./build')
- 
+
      if len(libs) == 0:
 -      subprocess.check_call(['./build_bundled.sh'])
 +      src_dir = (
@@ -26,7 +26,7 @@ diff --git a/setup.py b/setup.py
 +      ])
        cflags, libs = get_cflags_and_libs('./build')
        abseil_libs = find_abseil_lib('./build')
-@@ -137,5 +154,5 @@ class build_ext_unix(_build_ext):
+@@ -137,5 +155,5 @@ class build_ext_unix(_build_ext):
        libs = (
            ['-Wl,--start-group']
            + libs
@@ -34,7 +34,7 @@ diff --git a/setup.py b/setup.py
 -          + ['-lgomp', '-Wl,--end-group']
 +          + (['-lgomp'] if not sysconfig.get_platform().startswith('android') else []) + ['-Wl,--end-group']
        )
-@@ -148,4 +165,4 @@ class build_ext_unix(_build_ext):
+@@ -148,4 +166,4 @@ class build_ext_unix(_build_ext):
 -    if sys.platform == 'linux':
 +    if sys.platform == 'linux' and not sysconfig.get_platform().startswith('android'):
        libs.append('-Wl,-Bsymbolic')
