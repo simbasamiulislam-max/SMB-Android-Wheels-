@@ -10,6 +10,5 @@ build:
     - "clang"
     - "make"
   env: {}
-  patches: []
-    
-  
+  patches:
+    - "patches/replace-bundled-build.patch"
