@@ -1,3 +1,4 @@
+
 metadata:
   name: "sentencepiece"
   version: "0.2.3"
@@ -9,3 +10,6 @@ build:
     - "ninja"
     - "clang"
     - "make"
+  env: {}
+  patches: []
+  
