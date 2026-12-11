@@ -11,5 +11,7 @@ build:
     - "clang"
     - "make"
   env: {}
-  patches: []
+  patches:
+    - "patches/add-build-bundled.patch"
+    
   
