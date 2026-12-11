@@ -1,4 +1,3 @@
-
 metadata:
   name: "sentencepiece"
   version: "0.2.3"
@@ -11,7 +10,6 @@ build:
     - "clang"
     - "make"
   env: {}
-  patches:
-    - "patches/add-build-bundled.patch"
+  patches: []
     
   
