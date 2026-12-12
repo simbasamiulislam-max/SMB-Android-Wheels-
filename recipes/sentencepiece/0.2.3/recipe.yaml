@@ -16,4 +16,3 @@ build:
   env: {}
   patches:
     - "patches/replace-bundled-build.patch"
-# Rebuild after fixing optional S3 publishing configuration.
