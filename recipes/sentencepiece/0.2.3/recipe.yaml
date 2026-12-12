@@ -16,3 +16,4 @@ build:
   env: {}
   patches:
     - "patches/replace-bundled-build.patch"
+# CI validates the repaired Android aarch64 wheel and Bengali tokenizer behavior.
