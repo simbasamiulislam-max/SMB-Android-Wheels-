@@ -153,6 +153,8 @@ jobs:
           PLATFORM: ${{ matrix.platform }}
           IMAGE_TAG: ${{ matrix.image_tag }}
         run: |
+          mkdir -p "$GITHUB_WORKSPACE/dist"
+          chmod 777 "$GITHUB_WORKSPACE/dist"
           docker run --rm --privileged \
             --platform "$PLATFORM" \
             -v "$GITHUB_WORKSPACE:/data/data/com.termux/files/home/workspace" \
