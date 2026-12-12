@@ -16,4 +16,4 @@ build:
   env: {}
   patches:
     - "patches/replace-bundled-build.patch"
-# CI verifies repaired Android aarch64 output, ELF symbols, and Bengali tokenizer behavior.
+# CI checks the repaired Android aarch64 wheel, native symbols, and Bengali tokenizer.
