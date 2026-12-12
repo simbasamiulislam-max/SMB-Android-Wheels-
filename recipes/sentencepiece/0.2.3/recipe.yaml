@@ -17,3 +17,4 @@ build:
   patches:
     - "patches/replace-bundled-build.patch"
 # CI checks the repaired Android aarch64 wheel, native symbols, and Bengali tokenizer.
+# Smoke-test path is managed by the workflow.
