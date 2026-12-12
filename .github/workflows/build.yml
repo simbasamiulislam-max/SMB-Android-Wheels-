@@ -19,6 +19,9 @@ on:
         default: '*'
         type: string
 
+permissions:
+  contents: read
+
 jobs:
   detect-versions:
     runs-on: ubuntu-latest
@@ -34,28 +37,45 @@ jobs:
         uses: tj-actions/changed-files@v47
         with:
           dir_names: true
-          dir_names_max_depth: 3 # recipes(1)/name(2)/version(3)
+          dir_names_max_depth: 3
           json: true
           files: recipes/**
 
       - name: Set Matrix Data
         id: set-matrix
+        env:
+          RECIPE_PATTERN: ${{ inputs.recipe }}
+          CHANGED_DIRS_JSON: ${{ steps.changed-files.outputs.all_changed_files }}
         run: |
-          if [ "${{ github.event_name }}" == "workflow_dispatch" ]; then
-            PATTERN="${{ github.event.inputs.recipe }}"
-            DIRS=$(find recipes/$PATTERN -name "recipe.yaml" -printf '%h\n' 2>/dev/null | sort -u)
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
+            PATTERN="$RECIPE_PATTERN"
+            if [[ ! "$PATTERN" =~ ^[A-Za-z0-9._*/+-]+$ ]] || [[ "$PATTERN" == *".."* ]] || [[ "$PATTERN" == /* ]] || [[ "$PATTERN" == *"//"* ]]; then
+              echo "Invalid recipe pattern."
+              exit 1
+            fi
 
-            if [ -z "$DIRS" ]; then
-              echo "any_changed=false" >> $GITHUB_OUTPUT
-              echo "matrix=[]" >> $GITHUB_OUTPUT
+            DIRS=$(find recipes -type d -path "recipes/$PATTERN" -exec sh -c '[ -f "$1/recipe.yaml" ] && printf "%s\\n" "$1"' sh {} \\; | sort -u)
+            if [[ -z "$DIRS" ]]; then
+              printf 'any_changed=false\\n' >> "$GITHUB_OUTPUT"
+              printf 'matrix=[]\\n' >> "$GITHUB_OUTPUT"
             else
-              JSON=$(echo "$DIRS" | jq -R . | jq -s -c .)
-              echo "any_changed=true" >> $GITHUB_OUTPUT
-              echo "matrix=$JSON" >> $GITHUB_OUTPUT
+              JSON=$(printf '%s\\n' "$DIRS" | jq -R . | jq -s -c .)
+              printf 'any_changed=true\\n' >> "$GITHUB_OUTPUT"
+              printf 'matrix=%s\\n' "$JSON" >> "$GITHUB_OUTPUT"
             fi
           else
-            echo "any_changed=${{ steps.changed-files.outputs.any_changed }}" >> $GITHUB_OUTPUT
-            echo "matrix=${{ steps.changed-files.outputs.all_changed_files }}" >> $GITHUB_OUTPUT
+            if [[ -z "$CHANGED_DIRS_JSON" || "$CHANGED_DIRS_JSON" == "[]" ]]; then
+              printf 'any_changed=false\\n' >> "$GITHUB_OUTPUT"
+              printf 'matrix=[]\\n' >> "$GITHUB_OUTPUT"
+            else
+              if ! printf '%s' "$CHANGED_DIRS_JSON" | jq -e 'type == "array" and all(.[]; type == "string" and test("^recipes/[A-Za-z0-9._+-]+/[A-Za-z0-9._+-]+$") and (contains("..") | not))' >/dev/null; then
+                echo "Changed recipe paths failed validation."
+                exit 1
+              fi
+              JSON=$(printf '%s' "$CHANGED_DIRS_JSON" | jq -c 'unique')
+              printf 'any_changed=true\\n' >> "$GITHUB_OUTPUT"
+              printf 'matrix=%s\\n' "$JSON" >> "$GITHUB_OUTPUT"
+            fi
           fi
 
   build-version:
@@ -91,66 +111,196 @@ jobs:
 
       - name: Check architecture support
         id: check_arch
+        env:
+          VERSION_DIR: ${{ matrix.version_dir }}
+          TARGET_ARCH: ${{ matrix.arch }}
         run: |
-          RECIPE_PATH="${{ matrix.version_dir }}/recipe.yaml"
-          if [ -f "$RECIPE_PATH" ]; then
+          if [[ ! "$VERSION_DIR" =~ ^recipes/[A-Za-z0-9._+-]+/[A-Za-z0-9._+-]+$ ]] || [[ "$VERSION_DIR" == *".."* ]]; then
+            echo "Unsafe recipe path."
+            exit 1
+          fi
+          RECIPE_PATH="$VERSION_DIR/recipe.yaml"
+          if [[ -f "$RECIPE_PATH" ]]; then
             EXCLUDED_ARCHES=$(yq '.build.exclude_arches[]?' "$RECIPE_PATH" 2>/dev/null || true)
-
-            if echo "$EXCLUDED_ARCHES" | grep -qw "${{ matrix.arch }}"; then
-              echo "Architecture ${{ matrix.arch }} is excluded in recipe.yaml. Skipping."
-              echo "skip=true" >> $GITHUB_OUTPUT
+            if printf '%s\\n' "$EXCLUDED_ARCHES" | grep -Fxq "$TARGET_ARCH"; then
+              echo "Architecture $TARGET_ARCH is excluded in recipe.yaml. Skipping."
+              echo "skip=true" >> "$GITHUB_OUTPUT"
             else
-              echo "skip=false" >> $GITHUB_OUTPUT
+              echo "skip=false" >> "$GITHUB_OUTPUT"
             fi
           else
-            echo "skip=true" >> $GITHUB_OUTPUT
-            echo "No recipe.yaml found. Skipping"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "No recipe.yaml found. Skipping."
           fi
 
-      - name: Register QEMU (arm)
-        if: matrix.arch == 'arm' && steps.check_arch.outputs.skip != 'true'
-        run: docker run --rm --privileged aptman/qus -s -- -p arm
-
-      - name: Build (${{ matrix.version_dir }})
+      - name: Build and repair wheel
         if: steps.check_arch.outputs.skip != 'true'
+        env:
+          VERSION_DIR: ${{ matrix.version_dir }}
+          TARGET_ARCH: ${{ matrix.arch }}
+          PLATFORM: ${{ matrix.platform }}
+          IMAGE_TAG: ${{ matrix.image_tag }}
         run: |
-          mkdir -p "dist/${{ matrix.arch }}"
-          chmod -R 777 dist/
-
-          docker run --rm --privileged \
-            --platform ${{ matrix.platform }} \
-            -v "${{ github.workspace }}:/data/data/com.termux/files/home/workspace" \
-            ghcr.io/termux-pypi/python-builder:${{ matrix.image_tag }} \
+          docker run --rm --privileged \\
+            --platform "$PLATFORM" \\
+            -e VERSION_DIR="$VERSION_DIR" \\
+            -e TARGET_ARCH="$TARGET_ARCH" \\
+            -v "$GITHUB_WORKSPACE:/data/data/com.termux/files/home/workspace" \\
+            "ghcr.io/termux-pypi/python-builder:$IMAGE_TAG" \\
             bash -lc '
+              set -euo pipefail
               export TERM=xterm-256color
               pip install -q --no-cache-dir -U "termux-pip[build]"
+              command -v patchelf >/dev/null || { echo "patchelf is required for wheel repair" >&2; exit 1; }
 
               cd "$HOME/workspace"
+              RECIPE_PATH="$VERSION_DIR/recipe.yaml"
+              RAW_DIR="dist/raw/$TARGET_ARCH"
+              REPAIRED_DIR="dist/repaired/$TARGET_ARCH"
+              mkdir -p "$RAW_DIR" "$REPAIRED_DIR"
 
-              if [ -f "${{ matrix.version_dir }}/recipe.yaml" ]; then
-                echo "--- Building: ${{ matrix.version_dir }} ---"
-                tpip build "${{ matrix.version_dir }}/recipe.yaml" --wheel-dir "./dist/${{ matrix.arch }}"
-                for whl in ./dist/${{ matrix.arch }}/*.whl; do
-                  [ -f "$whl" ] && tpip repair "$whl"
-                done
-              else
-                echo "Skipping ${{ matrix.version_dir }}: no recipe.yaml found at this level."
+              echo "--- Building: $RECIPE_PATH ---"
+              tpip build "$RECIPE_PATH" --wheel-dir "$RAW_DIR"
+
+              shopt -s nullglob
+              wheels=("$RAW_DIR"/*.whl)
+              if [[ ${#wheels[@]} -eq 0 ]]; then
+                echo "Build completed without producing a wheel." >&2
+                exit 1
               fi
+
+              for whl in "${wheels[@]}"; do
+                tpip repair "$whl" --wheel-dir "$REPAIRED_DIR"
+              done
+
+              repaired=("$REPAIRED_DIR"/*.whl)
+              if [[ ${#repaired[@]} -ne ${#wheels[@]} ]]; then
+                echo "Repaired wheel count does not match source wheel count." >&2
+                exit 1
+              fi
+
+              python -m pip install --no-deps --force-reinstall "${repaired[0]}"
+              python - <<\x27PY\x27
+              import sentencepiece as spm
+
+              assert spm.__version__ == "0.2.3", spm.__version__
+              corpus = [
+                  "বাংলা ভাষা আমাদের মাতৃভাষা",
+                  "আমি বাংলা ভাষায় কথা বলি",
+                  "SentencePiece বাংলা শব্দকে টোকেনে ভাগ করে",
+                  "Natural language processing with Bengali text",
+              ] * 20
+              spm.SentencePieceTrainer.train(
+                  sentence_iterator=iter(corpus),
+                  model_prefix="/tmp/smb_sentencepiece_smoke",
+                  vocab_size=48,
+                  model_type="unigram",
+                  hard_vocab_limit=False,
+                  character_coverage=1.0,
+              )
+              processor = spm.SentencePieceProcessor(
+                  model_file="/tmp/smb_sentencepiece_smoke.model"
+              )
+              pieces = processor.encode("বাংলা ভাষা", out_type=str)
+              assert pieces, "Tokenizer returned no pieces"
+              assert processor.decode(pieces) == "বাংলা ভাষা"
+              print("PASS: SentencePiece import, Bengali training, encode and decode")
+              PY
             '
 
-      - name: Upload Artifact
+      - name: Upload repaired wheel artifact
         if: steps.check_arch.outputs.skip != 'true'
         uses: actions/upload-artifact@v7
         with:
           name: packages-${{ matrix.arch }}-${{ strategy.job-index }}
-          path: dist/
+          path: dist/repaired/
+          if-no-files-found: error
+          retention-days: 7
 
-  upload:
-    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
+  verify-wheel:
     needs: build-version
     runs-on: ubuntu-latest
     steps:
-      - name: Download wheels
+      - name: Download aarch64 wheel artifact
+        uses: actions/download-artifact@v8
+        with:
+          pattern: packages-aarch64-*
+          path: verified/
+          merge-multiple: true
+
+      - name: Verify wheel metadata, ELF architecture and OpenMP symbols
+        run: |
+          set -euo pipefail
+          mapfile -d '' wheels < <(find verified -type f -name 'sentencepiece-0.2.3-*.whl' -print0)
+          if [[ "${#wheels[@]}" -ne 1 ]]; then
+            echo "Expected exactly one SentencePiece 0.2.3 aarch64 wheel; found ${#wheels[@]}."
+            find verified -type f -maxdepth 5 -print
+            exit 1
+          fi
+
+          wheel="${wheels[0]}"
+          tmpdir="$(mktemp -d)"
+          trap 'rm -rf "$tmpdir"' EXIT
+          python3 - "$wheel" "$tmpdir" <<'PY'
+          import pathlib
+          import sys
+          import zipfile
+
+          wheel = pathlib.Path(sys.argv[1])
+          target = pathlib.Path(sys.argv[2])
+          with zipfile.ZipFile(wheel) as archive:
+              bad = archive.testzip()
+              if bad:
+                  raise SystemExit(f"Corrupt wheel member: {bad}")
+              names = archive.namelist()
+              metadata = next((n for n in names if n.endswith(".dist-info/METADATA")), None)
+              wheel_info = next((n for n in names if n.endswith(".dist-info/WHEEL")), None)
+              if not metadata or not wheel_info:
+                  raise SystemExit("Wheel metadata files are missing")
+              meta = archive.read(metadata).decode()
+              info = archive.read(wheel_info).decode()
+              if "Name: sentencepiece" not in meta or "Version: 0.2.3" not in meta:
+                  raise SystemExit("Unexpected package name or version")
+              tags = [line[5:] for line in info.splitlines() if line.startswith("Tag: ")]
+              if not any(tag.startswith("cp314-cp314-android_24_arm64_v8a") for tag in tags):
+                  raise SystemExit(f"Unexpected wheel tags: {tags}")
+              if not any(n.endswith(".so") for n in names):
+                  raise SystemExit("No native extension found in wheel")
+              for member in names:
+                  p = pathlib.PurePosixPath(member)
+                  if p.is_absolute() or ".." in p.parts:
+                      raise SystemExit(f"Unsafe archive path: {member}")
+              archive.extractall(target)
+          print(f"Wheel metadata and ZIP integrity passed: {wheel.name}")
+          PY
+
+          mapfile -d '' sofiles < <(find "$tmpdir" -type f -name '*.so*' -print0)
+          if [[ "${#sofiles[@]}" -eq 0 ]]; then
+            echo "No ELF shared objects found after extraction."
+            exit 1
+          fi
+          for so in "${sofiles[@]}"; do
+            readelf -h "$so" | grep -q 'Machine:.*AArch64' || {
+              echo "Non-aarch64 ELF detected: $so"
+              exit 1
+            }
+            if readelf -Ws "$so" | awk '$7 == "UND" {print $8}' | grep -Eq '^(GOMP_|omp_|__kmpc_|__kmp_)'; then
+              echo "Undefined OpenMP symbol detected in $so"
+              exit 1
+            fi
+            if readelf -d "$so" 2>/dev/null | grep -Eqi 'NEEDED.*(libgomp|libomp|libiomp)'; then
+              echo "OpenMP runtime dependency detected in $so"
+              exit 1
+            fi
+          done
+          echo "PASS: aarch64 ELF files contain no undefined OpenMP symbols or OpenMP runtime dependency."
+
+  upload:
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
+    needs: [build-version, verify-wheel]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download verified wheels
         uses: actions/download-artifact@v8
         with:
           pattern: packages-*
@@ -166,7 +316,7 @@ jobs:
           S3_ENDPOINT_URL: ${{ vars.S3_ENDPOINT_URL }}
         run: |
           if [[ -z "$AWS_ACCESS_KEY_ID" || -z "$AWS_SECRET_ACCESS_KEY" || -z "$S3_BUCKET_NAME" || -z "$S3_ENDPOINT_URL" ]]; then
-            echo "S3 publishing is not configured; keeping the GitHub Actions wheel artifact."
+            echo "S3 publishing is not configured; the verified GitHub Actions artifact is retained."
             echo "configured=false" >> "$GITHUB_OUTPUT"
           else
             echo "configured=true" >> "$GITHUB_OUTPUT"
@@ -180,7 +330,7 @@ jobs:
           S3_BUCKET_NAME: ${{ vars.S3_BUCKET_NAME }}
           S3_ENDPOINT_URL: ${{ vars.S3_ENDPOINT_URL }}
         run: |
-          aws s3 cp upload/ "s3://$S3_BUCKET_NAME/wheels/" \
-            --endpoint-url "$S3_ENDPOINT_URL" \
-            --acl public-read \
+          aws s3 cp upload/ "s3://$S3_BUCKET_NAME/wheels/" \\
+            --endpoint-url "$S3_ENDPOINT_URL" \\
+            --acl public-read \\
             --recursive
