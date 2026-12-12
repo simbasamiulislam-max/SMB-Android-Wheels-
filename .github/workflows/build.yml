@@ -30,6 +30,8 @@ jobs:
       any_changed: ${{ steps.set-matrix.outputs.any_changed }}
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       - name: Get changed version folders
         id: changed-files
@@ -116,6 +118,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       - name: Check architecture support
         id: check_arch
@@ -151,12 +155,12 @@ jobs:
         run: |
           docker run --rm --privileged \
             --platform "$PLATFORM" \
-            -e VERSION_DIR="$VERSION_DIR" \
-            -e TARGET_ARCH="$TARGET_ARCH" \
             -v "$GITHUB_WORKSPACE:/data/data/com.termux/files/home/workspace" \
             "ghcr.io/termux-pypi/python-builder:$IMAGE_TAG" \
             bash -lc '
               set -euo pipefail
+              VERSION_DIR="$1"
+              TARGET_ARCH="$2"
               export TERM=xterm-256color
               pip install -q --no-cache-dir -U "termux-pip[build]"
               command -v patchelf >/dev/null || { echo "patchelf is required for wheel repair" >&2; exit 1; }
