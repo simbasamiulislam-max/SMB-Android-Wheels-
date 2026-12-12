@@ -39,6 +39,7 @@ jobs:
           dir_names: true
           dir_names_max_depth: 3
           json: true
+          escape_json: false
           files: recipes/**
 
       - name: Set Matrix Data
@@ -54,7 +55,14 @@ jobs:
               exit 1
             fi
 
-            DIRS=$(find recipes -type d -path "recipes/$PATTERN" -exec sh -c '[ -f "$1/recipe.yaml" ] && printf "%s\n" "$1"' sh {} \; | sort -u)
+            DIRS=""
+            while IFS= read -r recipe_file; do
+              recipe_dir="${recipe_file%/recipe.yaml}"
+              if [[ "$recipe_dir" == recipes/$PATTERN ]]; then
+                DIRS+="$recipe_dir"$'\n'
+              fi
+            done < <(find recipes -type f -name recipe.yaml | sort)
+            DIRS="${DIRS%$'\n'}"
             if [[ -z "$DIRS" ]]; then
               printf 'any_changed=false\n' >> "$GITHUB_OUTPUT"
               printf 'matrix=[]\n' >> "$GITHUB_OUTPUT"
